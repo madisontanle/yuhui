@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using System.Runtime.InteropServices;
@@ -38,6 +39,8 @@ public partial class MainWindow : Window
     private BuiltInLofiPreset? _builtInPreset = BuiltInLofiLibrary.Presets.First();
     private bool _isPlayingLocal;
     private bool _restoringPreferences;
+    private EdgeProgressWindow? _edgeProgressWindow;
+    private double _sunProgress;
 
     public bool IsMouseThrough { get; private set; }
 
@@ -79,6 +82,7 @@ public partial class MainWindow : Window
 
     public void ToggleVisibility()
     {
+        if (_edgeHidden) { ExpandFromEdge(); return; }
         if (IsVisible) Hide();
         else { Show(); Activate(); PinToEdge(); }
     }
@@ -86,7 +90,7 @@ public partial class MainWindow : Window
     public void PinToEdge()
     {
         _edgeHidden = false;
-        EdgeProgressRail.Visibility = Visibility.Collapsed;
+        _edgeProgressWindow?.Hide();
         var workArea = SystemParameters.WorkArea;
         Left = workArea.Right - ActualWidth + 8;
         var preferredTop = workArea.Top + Math.Max(88, workArea.Height * .19);
@@ -115,13 +119,11 @@ public partial class MainWindow : Window
         var (sunrise, calculatedSunset) = SolarCalculator.GetSunTimes(now.Date, point.Latitude, point.Longitude, TimeZoneInfo.Local);
         var sunset = _weatherSunset?.Date == now.Date ? _weatherSunset.Value : calculatedSunset;
         var fraction = Math.Clamp((now - sunrise).TotalMinutes / (sunset - sunrise).TotalMinutes, 0d, 1d);
-        var stage = now < sunrise ? "黎明"
-            : fraction switch { < .12 => "清晨", < .48 => "上午", < .55 => "正午", < .80 => "下午", _ => "黄金时刻" };
-        if (now >= sunset) stage = "蓝调时刻";
+        var stage = GetTimeStage(now, sunrise, sunset);
         var remaining = sunset - now;
         ClockText.Text = now.ToString("HH:mm");
         CityText.Text = $"余晖 · {city}";
-        StageText.Text = stage;
+        StageText.Text = $"{stage.Name} · {stage.Detail}";
         WeatherText.Text = _weatherNote;
         RemainingText.Text = remaining > TimeSpan.Zero ? $"距日落 {remaining.Hours}小时{remaining.Minutes:D2}分" : "夜晚已经开始";
         SunriseText.Text = sunrise.ToString("HH:mm");
@@ -141,7 +143,23 @@ public partial class MainWindow : Window
         var y = (1-t)*(1-t)*97 + 2*(1-t)*t*(-12) + t*t*97;
         Canvas.SetLeft(SunMarker, x - 15);
         Canvas.SetTop(SunMarker, y - 15);
-        EdgeProgressFill.Height = 92 * t;
+        _sunProgress = t;
+        _edgeProgressWindow?.UpdateProgress(t);
+    }
+
+    private static (string Name, string Detail) GetTimeStage(DateTime now, DateTime sunrise, DateTime sunset)
+    {
+        var noon = sunrise + (sunset - sunrise) / 2;
+        var goldenStart = sunset - TimeSpan.FromMinutes(Math.Clamp((sunset - sunrise).TotalMinutes * .12, 45, 90));
+        if (now < sunrise) return ("黎明前", "天光正在靠近");
+        if (now < now.Date.AddHours(10.5)) return ("清晨", "晨光初现");
+        if (now < now.Date.AddHours(12)) return ("上午", "日光渐盛");
+        if (now < noon.AddMinutes(40)) return ("正午", "日光最盛");
+        if (now < now.Date.AddHours(15)) return ("午后", "光线开始转暖");
+        if (now < goldenStart) return ("下午", "白昼仍然宽阔");
+        if (now < sunset) return ("黄金时刻", "光线最柔和");
+        if (now < sunset.AddMinutes(35)) return ("蓝调时刻", "天色慢慢收拢");
+        return ("夜晚", "明日再见");
     }
 
     private static System.Windows.Media.Brush CreateBackground(double fraction)
@@ -404,9 +422,9 @@ public partial class MainWindow : Window
         _peekTimer.Stop();
         if (!_edgeHidden) return;
         _edgeHidden = false;
-        EdgeProgressRail.Visibility = Visibility.Collapsed;
-        var workArea = SystemParameters.WorkArea;
-        Left = workArea.Right - ActualWidth + 8;
+        _edgeProgressWindow?.Hide();
+        if (!IsVisible) Show();
+        SlideTo(SystemParameters.WorkArea.Right - ActualWidth + 8);
     }
 
     private void CollapseToEdge()
@@ -415,8 +433,28 @@ public partial class MainWindow : Window
         _peekTimer.Stop();
         if (AutoHideCheck.IsChecked != true || SettingsPanel.Visibility == Visibility.Visible) return;
         _edgeHidden = true;
-        EdgeProgressRail.Visibility = Visibility.Visible;
-        Left = SystemParameters.WorkArea.Right - 28;
+        _edgeProgressWindow ??= CreateEdgeProgressWindow();
+        _edgeProgressWindow.UpdateProgress(_sunProgress);
+        _edgeProgressWindow.ShowAtRightEdge();
+        Hide();
+    }
+
+    private void SlideTo(double target)
+    {
+        var from = Left;
+        BeginAnimation(LeftProperty, null);
+        Left = target;
+        BeginAnimation(LeftProperty, new DoubleAnimation(from, target, TimeSpan.FromMilliseconds(220))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+        }, HandoffBehavior.SnapshotAndReplace);
+    }
+
+    private EdgeProgressWindow CreateEdgeProgressWindow()
+    {
+        var window = new EdgeProgressWindow();
+        window.ExpandRequested += ExpandFromEdge;
+        return window;
     }
 
     private void CheckHourlyPeek(DateTime now)
