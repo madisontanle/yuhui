@@ -9,4 +9,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Version>1.1.0</Version>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="copy\**\*.cs" />
+    <Page Remove="copy\**\*.xaml" />
+    <ApplicationDefinition Remove="copy\**\*.xaml" />
+  </ItemGroup>
 </Project>

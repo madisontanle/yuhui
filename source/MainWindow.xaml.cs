@@ -3,12 +3,12 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using System.Diagnostics;
+using System.Windows.Media.Animation;
 
 namespace Yuhui;
 
@@ -147,26 +147,30 @@ public partial class MainWindow : Window
         _edgeProgressWindow?.UpdateProgress(t);
     }
 
-    private static (string Name, string Detail) GetTimeStage(DateTime now, DateTime sunrise, DateTime sunset)
-    {
-        var noon = sunrise + (sunset - sunrise) / 2;
-        var goldenStart = sunset - TimeSpan.FromMinutes(Math.Clamp((sunset - sunrise).TotalMinutes * .12, 45, 90));
-        if (now < sunrise) return ("黎明前", "天光正在靠近");
-        if (now < now.Date.AddHours(10.5)) return ("清晨", "晨光初现");
-        if (now < now.Date.AddHours(12)) return ("上午", "日光渐盛");
-        if (now < noon.AddMinutes(40)) return ("正午", "日光最盛");
-        if (now < now.Date.AddHours(15)) return ("午后", "光线开始转暖");
-        if (now < goldenStart) return ("下午", "白昼仍然宽阔");
-        if (now < sunset) return ("黄金时刻", "光线最柔和");
-        if (now < sunset.AddMinutes(35)) return ("蓝调时刻", "天色慢慢收拢");
-        return ("夜晚", "明日再见");
-    }
-
     private static System.Windows.Media.Brush CreateBackground(double fraction)
     {
         var late = Math.Clamp((fraction - .55) / .45, 0d, 1d);
         byte Mix(byte a, byte b) => (byte)(a + (b - a) * late);
         return new LinearGradientBrush(System.Windows.Media.Color.FromRgb(Mix(245, 252), Mix(255, 236), Mix(252, 220)), System.Windows.Media.Color.FromRgb(Mix(232, 235), Mix(245, 224), Mix(237, 202)), 35);
+    }
+
+    private static (string Name, string Detail) GetTimeStage(DateTime now, DateTime sunrise, DateTime sunset)
+    {
+        var solarNoon = sunrise + (sunset - sunrise) / 2;
+        var goldenDuration = Math.Clamp((sunset - sunrise).TotalMinutes * .12, 45, 90);
+        var goldenStart = sunset.AddMinutes(-goldenDuration);
+        var morningEnds = now.Date.AddHours(12);
+        var afternoonBegins = now.Date.AddHours(15);
+
+        if (now < sunrise) return ("黎明前", "天光正在靠近");
+        if (now < now.Date.AddHours(10.5)) return ("清晨", "晨光初现");
+        if (now < morningEnds) return ("上午", "日光渐盛");
+        if (now < solarNoon.AddMinutes(40)) return ("正午", "日光最盛");
+        if (now < afternoonBegins) return ("午后", "光线开始转暖");
+        if (now < goldenStart) return ("下午", "白昼仍然宽阔");
+        if (now < sunset) return ("黄金时刻", "光线最柔和");
+        if (now < sunset.AddMinutes(35)) return ("蓝调时刻", "天色慢慢收拢");
+        return ("夜晚", "明日再见");
     }
 
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
@@ -424,7 +428,8 @@ public partial class MainWindow : Window
         _edgeHidden = false;
         _edgeProgressWindow?.Hide();
         if (!IsVisible) Show();
-        SlideTo(SystemParameters.WorkArea.Right - ActualWidth + 8);
+        var workArea = SystemParameters.WorkArea;
+        SlideTo(workArea.Right - ActualWidth + 8);
     }
 
     private void CollapseToEdge()
@@ -441,20 +446,21 @@ public partial class MainWindow : Window
 
     private void SlideTo(double target)
     {
-        var from = Left;
+        var start = Left;
         BeginAnimation(LeftProperty, null);
         Left = target;
-        BeginAnimation(LeftProperty, new DoubleAnimation(from, target, TimeSpan.FromMilliseconds(220))
+        var animation = new DoubleAnimation(start, target, TimeSpan.FromMilliseconds(220))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
-        }, HandoffBehavior.SnapshotAndReplace);
+        };
+        BeginAnimation(LeftProperty, animation, HandoffBehavior.SnapshotAndReplace);
     }
 
     private EdgeProgressWindow CreateEdgeProgressWindow()
     {
-        var window = new EdgeProgressWindow();
-        window.ExpandRequested += ExpandFromEdge;
-        return window;
+        var edgeWindow = new EdgeProgressWindow();
+        edgeWindow.ExpandRequested += ExpandFromEdge;
+        return edgeWindow;
     }
 
     private void CheckHourlyPeek(DateTime now)
